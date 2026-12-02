@@ -22,7 +22,11 @@ import (
 	"time"
 )
 
-const deviceURIPrefix = "spiffe://haven.local/device/"
+const (
+	deviceURIPrefix             = "spiffe://haven.local/device/"
+	AgentCertificateLifetime    = 90 * 24 * time.Hour
+	AgentCertificateRenewBefore = 14 * 24 * time.Hour
+)
 
 type HubPKI struct {
 	CACertificate     *x509.Certificate
@@ -117,21 +121,33 @@ func (pki *HubPKI) SignAgentCertificate(
 	now time.Time,
 	validFor time.Duration,
 ) ([]byte, *x509.Certificate, error) {
+	publicKey, err := VerifyAgentCSR(csrPEM)
+	if err != nil {
+		return nil, nil, err
+	}
+	return pki.IssueAgentCertificate(publicKey, deviceID, now, validFor)
+}
+
+func VerifyAgentCSR(csrPEM []byte) (*ecdsa.PublicKey, error) {
 	block, _ := pem.Decode(csrPEM)
 	if block == nil || block.Type != "CERTIFICATE REQUEST" {
-		return nil, nil, errors.New("certificate request is not valid PEM")
+		return nil, errors.New("certificate request is not valid PEM")
 	}
 	request, err := x509.ParseCertificateRequest(block.Bytes)
 	if err != nil {
-		return nil, nil, fmt.Errorf("parse certificate request: %w", err)
+		return nil, fmt.Errorf("parse certificate request: %w", err)
 	}
 	if err := request.CheckSignature(); err != nil {
-		return nil, nil, fmt.Errorf("verify certificate request: %w", err)
+		return nil, fmt.Errorf("verify certificate request: %w", err)
 	}
 	publicKey, ok := request.PublicKey.(*ecdsa.PublicKey)
 	if !ok || publicKey.Curve != elliptic.P256() {
-		return nil, nil, errors.New("agent keys must use ECDSA P-256")
+		return nil, errors.New("agent keys must use ECDSA P-256")
 	}
+	return publicKey, nil
+}
+
+func (pki *HubPKI) IssueAgentCertificate(publicKey *ecdsa.PublicKey, deviceID string, now time.Time, validFor time.Duration) ([]byte, *x509.Certificate, error) {
 	identityURI, err := url.Parse(deviceURIPrefix + deviceID)
 	if err != nil {
 		return nil, nil, fmt.Errorf("create agent identity URI: %w", err)
@@ -213,11 +229,19 @@ func NewDeviceID() (string, error) {
 }
 
 func NewEnrollmentToken() (string, []byte, error) {
+	return newAgentToken("enr_")
+}
+
+func NewAgentRecoveryToken() (string, []byte, error) {
+	return newAgentToken("rec_")
+}
+
+func newAgentToken(prefix string) (string, []byte, error) {
 	value, err := randomBytes(32)
 	if err != nil {
-		return "", nil, fmt.Errorf("generate enrollment token: %w", err)
+		return "", nil, fmt.Errorf("generate agent token: %w", err)
 	}
-	token := "enr_" + base64.RawURLEncoding.EncodeToString(value)
+	token := prefix + base64.RawURLEncoding.EncodeToString(value)
 	return token, HashEnrollmentToken(token), nil
 }
 

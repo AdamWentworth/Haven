@@ -103,17 +103,37 @@ func run(ctx context.Context, command string, arguments []string) error {
 		if *caPath == "" || *name == "" {
 			return errors.New("usage: haven-agent enroll --hub https://localhost:5443 --ca <ca.crt> --name <device name>")
 		}
-		fmt.Fprint(os.Stderr, "Paste the one-time enrollment token, then press Enter: ")
-		token, err := bufio.NewReader(os.Stdin).ReadString('\n')
-		fmt.Fprintln(os.Stderr)
-		if err != nil && strings.TrimSpace(token) == "" {
-			return fmt.Errorf("read enrollment token: %w", err)
+		token, err := readAgentToken("enrollment")
+		if err != nil {
+			return err
 		}
-		config, err := agent.Enroll(ctx, directory, *hubURL, *name, strings.TrimSpace(token), *caPath)
+		config, err := agent.Enroll(ctx, directory, *hubURL, *name, token, *caPath)
 		if err != nil {
 			return err
 		}
 		fmt.Printf("Enrolled %s as %s.\n", config.DisplayName, config.DeviceID)
+		return nil
+
+	case "recover":
+		if len(arguments) != 0 {
+			return errors.New("usage: haven-agent recover")
+		}
+		directory, err := agent.DefaultDirectory()
+		if err != nil {
+			return err
+		}
+		client, err := agent.Load(directory)
+		if err != nil {
+			return err
+		}
+		token, err := readAgentToken("device recovery")
+		if err != nil {
+			return err
+		}
+		if err := client.Recover(ctx, token); err != nil {
+			return err
+		}
+		fmt.Println("Replacement certificate and key installed. The next accepted report will activate them.")
 		return nil
 
 	case "report":
@@ -154,8 +174,19 @@ func run(ctx context.Context, command string, arguments []string) error {
 	case "version":
 		return writeJSON(map[string]string{"version": buildinfo.Version, "revision": buildinfo.Revision})
 	default:
-		return errors.New("usage: haven-agent [collect | doctor | enroll | export-docker-inventory | report | status | version]")
+		return errors.New("usage: haven-agent [collect | doctor | enroll | export-docker-inventory | recover | report | status | version]")
 	}
+}
+
+func readAgentToken(purpose string) (string, error) {
+	fmt.Fprintf(os.Stderr, "Paste the one-time %s token, then press Enter: ", purpose)
+	token, err := bufio.NewReader(os.Stdin).ReadString('\n')
+	fmt.Fprintln(os.Stderr)
+	token = strings.TrimSpace(token)
+	if err != nil && token == "" {
+		return "", fmt.Errorf("read %s token: %w", purpose, err)
+	}
+	return token, nil
 }
 
 func defaultInstallation() string {

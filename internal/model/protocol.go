@@ -47,6 +47,20 @@ type EnrollmentResponse struct {
 	ExpiresAt      time.Time `json:"expiresAt"`
 }
 
+type CertificateRenewalRequest struct {
+	CSRPEM string `json:"csrPem"`
+}
+
+type CertificateRecoveryRequest struct {
+	DeviceID string `json:"deviceId"`
+	Token    string `json:"token"`
+	CSRPEM   string `json:"csrPem"`
+}
+
+type CertificateRenewalResponse struct {
+	CertificatePEM string `json:"certificatePem"`
+}
+
 type ObservationReceipt struct {
 	ObservationID string    `json:"observationId"`
 	AcceptedAt    time.Time `json:"acceptedAt"`

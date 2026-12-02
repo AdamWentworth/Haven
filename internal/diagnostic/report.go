@@ -298,19 +298,15 @@ func applianceCheck(count int, invalid bool) Check {
 
 func agentIdentityCheck(directory string, now time.Time) Check {
 	caPEM, caErr := os.ReadFile(filepath.Join(directory, "ca.crt"))
-	certificatePEM, certErr := os.ReadFile(filepath.Join(directory, "client.crt"))
-	privateKeyPEM, keyErr := os.ReadFile(filepath.Join(directory, "client.key"))
-	if caErr != nil || certErr != nil || keyErr != nil {
+	certificatePEM, privateKeyPEM, pairErr := trust.ReadAgentKeyPair(directory)
+	if caErr != nil || pairErr != nil {
 		return Check{ID: "agent-identity", Area: "Enrollment", Title: "Mutual-TLS identity", State: StateFail, Summary: "The enrolled agent certificate set is incomplete.", Guidance: "Re-enroll this device with a new one-time token; do not copy another device's identity."}
 	}
 	config, err := trust.AgentTLSConfig(caPEM, certificatePEM, privateKeyPEM)
 	if err != nil || len(config.Certificates) != 1 {
 		return Check{ID: "agent-identity", Area: "Enrollment", Title: "Mutual-TLS identity", State: StateFail, Summary: "The enrolled agent certificate set could not be validated.", Guidance: "Re-enroll this device with a new one-time token."}
 	}
-	certificate, err := tls.X509KeyPair(certificatePEM, privateKeyPEM)
-	if err != nil || len(certificate.Certificate) == 0 {
-		return Check{ID: "agent-identity", Area: "Enrollment", Title: "Mutual-TLS identity", State: StateFail, Summary: "The enrolled agent certificate and private key do not form a valid pair.", Guidance: "Re-enroll this device with a new one-time token."}
-	}
+	certificate := config.Certificates[0]
 	caBlock, _ := pem.Decode(caPEM)
 	clientCertificate, certErr := x509.ParseCertificate(certificate.Certificate[0])
 	if caBlock == nil || certErr != nil {
@@ -325,8 +321,16 @@ func agentIdentityCheck(directory string, now time.Time) Check {
 	if now.IsZero() {
 		now = time.Now().UTC()
 	}
-	if _, err := clientCertificate.Verify(x509.VerifyOptions{Roots: roots, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}, CurrentTime: now}); err != nil {
-		return Check{ID: "agent-identity", Area: "Enrollment", Title: "Mutual-TLS identity", State: StateFail, Summary: "The enrolled client certificate is not currently valid under its trusted hub authority.", Guidance: "Create a new one-time token and re-enroll this device."}
+	options := x509.VerifyOptions{Roots: roots, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}, CurrentTime: now}
+	if _, err := clientCertificate.Verify(options); err != nil {
+		guidance := "Create a new one-time token and re-enroll this device."
+		if now.After(clientCertificate.NotAfter) && !now.Before(caCertificate.NotBefore) && !now.After(caCertificate.NotAfter) {
+			options.CurrentTime = clientCertificate.NotAfter
+			if _, err := clientCertificate.Verify(options); err == nil {
+				guidance = "Ask the hub owner for a one-time device recovery token, then run haven-agent recover."
+			}
+		}
+		return Check{ID: "agent-identity", Area: "Enrollment", Title: "Mutual-TLS identity", State: StateFail, Summary: "The enrolled client certificate is not currently valid under its trusted hub authority.", Guidance: guidance}
 	}
 	state := StatePass
 	summary := "The trusted authority, client certificate, and private key form a valid identity set."
@@ -334,7 +338,7 @@ func agentIdentityCheck(directory string, now time.Time) Check {
 	if clientCertificate.NotAfter.Sub(now) < 30*24*time.Hour {
 		state = StateWarning
 		summary = "The enrolled identity is valid but its client certificate expires within 30 days."
-		guidance = "Plan a controlled re-enrollment before the certificate expires."
+		guidance = "An updated reporter and hub renew automatically during the final 14 days. Verify that scheduled reports are current."
 	}
 	return Check{ID: "agent-identity", Area: "Enrollment", Title: "Mutual-TLS identity", State: state, Summary: summary, Guidance: guidance}
 }

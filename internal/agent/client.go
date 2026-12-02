@@ -154,21 +154,26 @@ func (client *Client) Report(ctx context.Context, snapshot model.SecuritySnapsho
 	if baselineErr != nil {
 		snapshot.Notices = append(snapshot.Notices, model.CollectorNotice{Source: "Browser change watch", Severity: "information", Message: "The local browser baseline could not be verified; HAVEN established a new baseline without inferring a change."})
 	}
-	caPEM, err := os.ReadFile(filepath.Join(client.directory, "ca.crt"))
-	if err != nil {
-		return model.ObservationReceipt{}, fmt.Errorf("read agent CA certificate: %w", err)
-	}
-	certificatePEM, err := os.ReadFile(filepath.Join(client.directory, "client.crt"))
-	if err != nil {
-		return model.ObservationReceipt{}, fmt.Errorf("read agent certificate: %w", err)
-	}
-	privateKeyPEM, err := os.ReadFile(filepath.Join(client.directory, "client.key"))
-	if err != nil {
-		return model.ObservationReceipt{}, fmt.Errorf("read agent private key: %w", err)
-	}
-	tlsConfig, err := trust.AgentTLSConfig(caPEM, certificatePEM, privateKeyPEM)
+	tlsConfig, certificate, err := client.credentials()
 	if err != nil {
 		return model.ObservationReceipt{}, err
+	}
+	remaining := time.Until(certificate.NotAfter)
+	if remaining <= 0 {
+		return model.ObservationReceipt{}, errors.New("agent certificate expired; request a device recovery token from the hub owner and run haven-agent recover")
+	}
+	if remaining <= trust.AgentCertificateRenewBefore {
+		renewedTLS, err := client.replaceCertificate(ctx, tlsConfig, certificate, "")
+		if err == nil {
+			tlsConfig = renewedTLS
+		} else if !time.Now().Before(certificate.NotAfter) {
+			return model.ObservationReceipt{}, fmt.Errorf("agent certificate expired before renewal completed: %w", err)
+		} else {
+			snapshot.Notices = append(snapshot.Notices, model.CollectorNotice{
+				Source: "Agent certificate", Severity: "warning",
+				Message: "Certificate renewal did not complete. The agent will retry on its next report.",
+			})
+		}
 	}
 
 	client.config.Sequence++
@@ -282,31 +287,33 @@ func writeConfig(directory string, config Config) error {
 	if err != nil {
 		return fmt.Errorf("encode agent configuration: %w", err)
 	}
-	temporary, err := os.CreateTemp(directory, ".config-*.tmp")
+	if err := writeStateFile(directory, "config.json", contents, os.Rename); err != nil {
+		return fmt.Errorf("save agent configuration: %w", err)
+	}
+	return nil
+}
+
+func writeStateFile(directory, name string, contents []byte, install func(string, string) error) error {
+	temporary, err := os.CreateTemp(directory, "."+name+"-*.tmp")
 	if err != nil {
-		return fmt.Errorf("create agent configuration: %w", err)
+		return err
 	}
 	temporaryPath := temporary.Name()
 	defer os.Remove(temporaryPath)
+	defer temporary.Close()
 	if err := temporary.Chmod(0o600); err != nil {
-		_ = temporary.Close()
-		return fmt.Errorf("protect agent configuration: %w", err)
+		return err
 	}
 	if _, err := temporary.Write(contents); err != nil {
-		_ = temporary.Close()
-		return fmt.Errorf("write agent configuration: %w", err)
+		return err
 	}
 	if err := temporary.Sync(); err != nil {
-		_ = temporary.Close()
-		return fmt.Errorf("sync agent configuration: %w", err)
+		return err
 	}
 	if err := temporary.Close(); err != nil {
-		return fmt.Errorf("close agent configuration: %w", err)
+		return err
 	}
-	if err := os.Rename(temporaryPath, filepath.Join(directory, "config.json")); err != nil {
-		return fmt.Errorf("replace agent configuration: %w", err)
-	}
-	return nil
+	return install(temporaryPath, filepath.Join(directory, name))
 }
 
 func responseError(response *http.Response) error {

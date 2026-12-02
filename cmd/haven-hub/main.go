@@ -160,8 +160,36 @@ func runCommand(command string, arguments []string) (bool, error) {
 		return true, nil
 
 	case "device":
+		const usage = "usage: haven-hub device [recover --id <device id> | revoke --id <device id> | prune-local --confirm]"
 		if len(arguments) == 0 {
-			return true, errors.New("usage: haven-hub device [revoke --id <device id> | prune-local --confirm]")
+			return true, errors.New(usage)
+		}
+		if arguments[0] == "recover" {
+			flags := flag.NewFlagSet("device recover", flag.ContinueOnError)
+			deviceID := flags.String("id", "", "enrolled device identity")
+			validFor := flags.Duration("valid-for", 15*time.Minute, "recovery token validity")
+			if err := flags.Parse(arguments[1:]); err != nil {
+				return true, err
+			}
+			if *deviceID == "" || flags.NArg() != 0 || *validFor < time.Minute || *validFor > time.Hour {
+				return true, errors.New("usage: haven-hub device recover --id <device id> [--valid-for 1m to 1h]")
+			}
+			store, err := openStore(ctx)
+			if err != nil {
+				return true, err
+			}
+			defer store.Close()
+			token, tokenHash, err := trust.NewAgentRecoveryToken()
+			if err != nil {
+				return true, err
+			}
+			now := time.Now().UTC()
+			if err := store.ApproveAgentRecovery(ctx, *deviceID, tokenHash, now.Add(*validFor), now); err != nil {
+				return true, err
+			}
+			fmt.Println(token)
+			fmt.Fprintf(os.Stderr, "One-time recovery token for %s expires at %s.\n", *deviceID, now.Add(*validFor).Format(time.RFC3339))
+			return true, nil
 		}
 		if arguments[0] == "prune-local" {
 			flags := flag.NewFlagSet("device prune-local", flag.ContinueOnError)
@@ -185,7 +213,7 @@ func runCommand(command string, arguments []string) (bool, error) {
 			return true, nil
 		}
 		if arguments[0] != "revoke" {
-			return true, errors.New("usage: haven-hub device [revoke --id <device id> | prune-local --confirm]")
+			return true, errors.New(usage)
 		}
 		flags := flag.NewFlagSet("device revoke", flag.ContinueOnError)
 		deviceID := flags.String("id", "", "device identity")

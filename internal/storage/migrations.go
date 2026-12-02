@@ -413,4 +413,23 @@ var migrations = []migration{
 			`ALTER TABLE managed_appliance_services ADD COLUMN certificate_expiry_only INTEGER NOT NULL DEFAULT 0 CHECK (certificate_expiry_only IN (0, 1))`,
 		},
 	},
+	{
+		version: 19,
+		statements: []string{
+			`CREATE TABLE agent_certificate_renewals (
+				device_id TEXT PRIMARY KEY REFERENCES devices(id) ON DELETE CASCADE,
+				serial TEXT NOT NULL UNIQUE,
+				key_hash BLOB NOT NULL,
+				certificate_pem BLOB NOT NULL,
+				not_after TEXT NOT NULL
+			)`,
+			`CREATE TABLE agent_recovery_grants (
+				device_id TEXT PRIMARY KEY REFERENCES devices(id) ON DELETE CASCADE,
+				expired_serial TEXT NOT NULL,
+				token_hash BLOB NOT NULL UNIQUE,
+				expires_at TEXT NOT NULL,
+				issued_serial TEXT
+			)`,
+		},
+	},
 }

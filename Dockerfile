@@ -8,7 +8,7 @@ COPY testdata/ /source/testdata/
 COPY web/ ./
 RUN npm run build
 
-FROM golang:1.26.10-alpine@sha256:df23b876380eb556f22bbba2fa57493e8684fc4fcabf06399fbfb65359978d28 AS go-build
+FROM golang:1.26.11-alpine@sha256:ecb67f987aa1a57794c91d19ade7ae0209f2f0f5496aaef9e6ae85ddf92d02ab AS go-build
 ARG HAVEN_BUILD_SHA=development
 WORKDIR /source
 RUN apk add --no-cache ca-certificates

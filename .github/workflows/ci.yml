@@ -127,7 +127,7 @@ jobs:
           cache: true
 
       - name: Test Windows process isolation
-        run: go test ./internal/action ./internal/collector ./internal/subprocess
+        run: go test ./internal/action ./internal/agent ./internal/collector ./internal/subprocess
 
       - name: Validate elevated reporter task contract
         shell: pwsh

@@ -46,6 +46,8 @@ func NewAgentServer(store *storage.Store, pki *trust.HubPKI, logger *slog.Logger
 func (server *AgentServer) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /v1/enroll", server.enroll)
+	mux.HandleFunc("POST /v1/certificate-renewal", server.renewCertificate)
+	mux.HandleFunc("POST /v1/certificate-recovery", server.recoverCertificate)
 	mux.HandleFunc("POST /v1/observations", server.observe)
 	return http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		writer.Header().Set("Cache-Control", "no-store")
@@ -86,7 +88,7 @@ func (server *AgentServer) enroll(writer http.ResponseWriter, request *http.Requ
 		[]byte(enrollment.CSRPEM),
 		deviceID,
 		now,
-		90*24*time.Hour,
+		trust.AgentCertificateLifetime,
 	)
 	if err != nil {
 		server.writeError(writer, http.StatusBadRequest, "invalid_certificate_request", "The agent certificate request is invalid.")
@@ -122,7 +124,8 @@ func (server *AgentServer) enroll(writer http.ResponseWriter, request *http.Requ
 }
 
 func (server *AgentServer) observe(writer http.ResponseWriter, request *http.Request) {
-	certificate, err := verifiedClientCertificate(request)
+	now := server.now().UTC()
+	certificate, err := verifiedClientCertificate(request, now)
 	if err != nil {
 		server.writeError(writer, http.StatusUnauthorized, "client_certificate_required", "A valid enrolled device certificate is required.")
 		return
@@ -143,7 +146,6 @@ func (server *AgentServer) observe(writer http.ResponseWriter, request *http.Req
 		server.writeError(writer, http.StatusBadRequest, "invalid_observation", err.Error())
 		return
 	}
-	now := server.now().UTC()
 	if envelope.SchemaVersion != model.ObservationSchemaVersion {
 		server.writeError(writer, http.StatusUnprocessableEntity, "unsupported_schema", "The observation schema version is not supported.")
 		return
@@ -225,11 +227,15 @@ func remoteHost(address string) string {
 	return host
 }
 
-func verifiedClientCertificate(request *http.Request) (*x509.Certificate, error) {
+func verifiedClientCertificate(request *http.Request, now time.Time) (*x509.Certificate, error) {
 	if request.TLS == nil || len(request.TLS.VerifiedChains) == 0 || len(request.TLS.VerifiedChains[0]) == 0 {
 		return nil, errors.New("no verified client certificate")
 	}
-	return request.TLS.VerifiedChains[0][0], nil
+	certificate := request.TLS.VerifiedChains[0][0]
+	if now.Before(certificate.NotBefore) || now.After(certificate.NotAfter) {
+		return nil, errors.New("client certificate is outside its validity period")
+	}
+	return certificate, nil
 }
 
 func decodeJSON(writer http.ResponseWriter, request *http.Request, maximum int64, destination any) error {

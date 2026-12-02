@@ -194,13 +194,14 @@ func (store *Store) AcceptObservation(
 
 	var deviceID string
 	var lastSequence int64
-	var revokedAt sql.NullString
+	var revokedAt, pendingSerial, pendingExpiry sql.NullString
 	err = transaction.QueryRowContext(
 		ctx,
-		`SELECT id, last_sequence, revoked_at
-		 FROM devices WHERE certificate_serial = ?`,
-		certificateSerial,
-	).Scan(&deviceID, &lastSequence, &revokedAt)
+		`SELECT device.id, device.last_sequence, device.revoked_at, renewal.serial, renewal.not_after
+		 FROM devices AS device LEFT JOIN agent_certificate_renewals AS renewal ON renewal.device_id = device.id
+		 WHERE device.id = ? AND (device.certificate_serial = ? OR renewal.serial = ?)`,
+		envelope.DeviceID, certificateSerial, certificateSerial,
+	).Scan(&deviceID, &lastSequence, &revokedAt, &pendingSerial, &pendingExpiry)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrUnknownDevice
 	}
@@ -209,9 +210,6 @@ func (store *Store) AcceptObservation(
 	}
 	if revokedAt.Valid {
 		return ErrRevokedDevice
-	}
-	if envelope.DeviceID != deviceID {
-		return ErrUnknownDevice
 	}
 	var acceptedDeviceID, acceptedCollectedAt string
 	var acceptedSequence sql.NullInt64
@@ -294,6 +292,11 @@ func (store *Store) AcceptObservation(
 	)
 	if err != nil {
 		return fmt.Errorf("update enrolled device: %w", err)
+	}
+	if pendingSerial.Valid && pendingSerial.String == certificateSerial {
+		if err := activateAgentCertificate(ctx, transaction, deviceID, certificateSerial, pendingExpiry.String, receivedAt); err != nil {
+			return err
+		}
 	}
 	if err := transaction.Commit(); err != nil {
 		return fmt.Errorf("commit agent observation: %w", err)
