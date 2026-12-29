@@ -13,6 +13,22 @@ downloads, developer tools, and every permission except an explicitly confirmed
 HAVEN notification request are denied. An installed client cannot be redirected by
 changing a runtime environment variable.
 
+On Windows, open the **Haven** menu and enable **Keep Haven in the tray** for
+quick dashboard access. Closing the window unloads the dashboard and leaves the
+tray icon. Minimize keeps the window on the taskbar. Open Haven from the pinned
+taskbar shortcut, double-click the tray icon, or choose **Open Haven** from the
+tray menu. **Quit Haven** exits the desktop client. The hub and scheduled
+reporters run independently.
+
+If the first dashboard load hits a temporary network failure, Haven retries
+once. A DNS retry also refreshes the desktop session's name cache. If loading
+still fails, choose **Retry** to try again in the same window or **Close** to
+dismiss it. Certificate errors appear immediately.
+
+The installed Windows app has a separate **Launch at sign-in** setting. Both
+settings default to off. With both enabled, sign-in starts Haven in the tray and
+the dashboard loads when opened.
+
 ## Local verification
 
 ```powershell
