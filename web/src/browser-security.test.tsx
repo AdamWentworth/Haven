@@ -4,7 +4,7 @@ import "@testing-library/jest-dom/vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import axe from "axe-core";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BrowserSecurityPanel } from "./browser-security";
 import type { BrowserSecurityStatus, BrowserSiteReview } from "./types";
 
@@ -58,6 +58,10 @@ const observed: BrowserSecurityStatus = {
 };
 
 describe("browser security panel", () => {
+	beforeEach(() => {
+		vi.spyOn(Date, "now").mockReturnValue(new Date("2026-09-04T00:01:00Z").getTime());
+	});
+
 	it("explains privacy-reduced browser and extension capability evidence", async () => {
 		render(<BrowserSecurityPanel status={observed} />);
 		expect(screen.getByRole("heading", { name: "Browser security" })).toBeInTheDocument();
@@ -102,7 +106,6 @@ describe("browser security panel", () => {
 	});
 
 	it("groups sites automatically and offers cleanup without requiring a search query", async () => {
-		vi.spyOn(Date, "now").mockReturnValue(new Date("2026-09-04T00:01:00Z").getTime());
 		const user = userEvent.setup();
 		render(<BrowserSecurityPanel status={observed} />);
 		expect(screen.getByText("recent.example.com")).toBeInTheDocument();
@@ -117,7 +120,6 @@ describe("browser security panel", () => {
 	});
 
 	it("records an explicit owner classification and keeps protected sites out of cleanup", async () => {
-		vi.spyOn(Date, "now").mockReturnValue(new Date("2026-09-04T00:01:00Z").getTime());
 		const user = userEvent.setup();
 		const classify = vi.fn();
 		const reset = vi.fn();
